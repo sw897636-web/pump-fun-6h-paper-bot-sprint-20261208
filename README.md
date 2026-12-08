@@ -21,20 +21,22 @@ final window is 6 hours against the dev window's 24, so the bot must trade
 roughly four times as many coins per hour to stay safely above the 20-coin
 minimum bar there. Buys use tight 300 bps slippage: when the
 price jumps against us during the two-slot latency the order is refused
-instead of filled at the top. It sells the whole position at +30% over cost,
-at −25% under cost, when the creator sells, or after 60 slots held. A
-take-profit exit keeps tight slippage; a stop, timeout or creator-sell exit
-goes out wide open, because then getting out matters more than the price.
+instead of filled at the top. There is no fixed take-profit: once a position
+is up 30% over cost it becomes a runner, sold only if it falls back to cost,
+drops 50% below its peak value, the creator sells, or 9000 slots pass. A
+stop, timeout or creator-sell exit goes out wide open, because then getting
+out matters more than the price; the payoff only pays above 0 SOL, so the
+right tail (a launch that runs to completion) is worth more than a capped +30%.
 No adds, no partial sales, no re-entry: one shot per coin, then done.
 
 ## Local results (dev window, `grade-local --driver process`)
 
-- Net PnL: **−0.267 SOL** (−2.7% of the 10 SOL paper capital)
+- Net PnL: **−0.480 SOL** (−4.8% of the 10 SOL paper capital)
 - Fills: 324 across 162 distinct coins (all 162 with ≥0.01 SOL round trips)
-- Max drawdown: 3.0% — far inside the 50% guardrail, so the entry meets the
+- Max drawdown: 5.1% — far inside the 50% guardrail, so the entry meets the
   minimum bar (≥20 coins, ≤50% drawdown)
-- Fees paid: 0.127 SOL
-- Top 3 coins made 31% of the gross gains; net PnL without them is −0.356 SOL
+- Fees paid: 0.125 SOL
+- Top 3 coins made 52% of the gross gains; net PnL without them is −0.54 SOL
 - At the dev window's coin rate, a 6-hour final window would see roughly
   40 coins traded — comfortably above the 20-coin minimum bar
 
@@ -44,15 +46,17 @@ see the stress summary below.
 
 ## Stress test (`grade-local --stress`, 20 rebuilt copies)
 
-- Median: **−0.279 SOL**; 10th percentile −0.424 SOL, 90th percentile −0.165 SOL
-- Losing copies: **19 of 20** (best copy +0.050 SOL); 0 failed copies
-- Dev score −0.267 SOL ranks above 10 of the 20 copies
+- Median: **−0.36 SOL**; 10th percentile −0.50 SOL, 90th percentile −0.26 SOL
+- Losing copies: **19 of 20** (best copy +0.17 SOL); 0 failed copies
+- Dev score −0.480 SOL ranks above 3 of the 20 copies
 - Kit warning: "half or more of the rebuilt copies lost money"
 
-Read plainly: on the dev window's own coins this bot loses a little almost
-everywhere, and the final window is fresh data, so a prize needs the final
-window's coins to behave better than the dev window's — the entry is a
-free, compliant lottery ticket, not a demonstrated edge.
+Read plainly: letting winners run made the dev average worse (−0.480 vs
+−0.267 SOL) but fattened the right tail — the best stress copy rose to
++0.17 SOL (from +0.050), and the top 3 coins now carry 52% of the gross
+gains. The final window is fresh data, so a prize needs one launch to run
+to completion; the entry is a free, compliant lottery ticket, not a
+demonstrated edge.
 
 ## Files
 

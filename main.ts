@@ -26,11 +26,14 @@
 //   * Buys go out with tight 300 bps slippage: when the price jumps against
 //     us in the two-slot latency the order is refused instead of filled at
 //     the top, which the sweeps showed is worth more than the fills it costs.
-//   * Exits sell the whole position on the first of: +30% over cost,
-//     -25% under cost, the creator selling while we hold, or 60 slots held.
-//     A take-profit exit keeps tight 300 bps slippage (only sell if the
-//     price held); a stop, timeout or creator-sell exit goes out wide open,
-//     because then getting out matters more than the price.
+//   * Exits sell the whole position on the first of: -25% under cost, the
+//     creator selling while we hold, or 60 slots held. There is no fixed
+//     take-profit: once a position is up 30% over cost it becomes a runner
+//     and is sold only if it falls back to cost, drops 50% below its peak
+//     value, the creator sells, or 9000 slots pass. Every exit goes out
+//     wide open, because getting out matters more than the price; the
+//     payoff only pays above 0 SOL, so the right tail (a launch that runs
+//     to completion) is worth more than a capped +30%.
 //   * No adds, no partial sales, no re-entry: one shot per coin, then done.
 //
 // Everything is a pure function of the batches the harness sends: no clock,
@@ -54,11 +57,13 @@ const FLOW_WINDOW_SLOTS = 10; // recent-flow window, in slots
 const MIN_FLOW_LAMPORTS = 500_000_000n; // 0.5 SOL net buying over the flow window
 const MIN_RECENT_BUYERS = 2; // distinct buyers in the flow window
 const BUY_SLIPPAGE_BPS = 300; // tight: refuse a buy whose fill price jumped
-const TP_SLIPPAGE_BPS = 300; // tight: only take profit if the price held
-const EXIT_SLIPPAGE_BPS = 10_000; // wide open for stops, timeouts and dev sells
-const TAKE_PROFIT_BPS = 3000; // sell at +30% over cost
+const EXIT_SLIPPAGE_BPS = 10_000; // wide open for every exit
+const ARM_BPS = 3000; // +30% over cost turns a position into a runner
+const TRAIL_BPS = 5000; // runner: sell when value falls 50% below its peak
+const FLOOR_BPS = 0; // runner: sell when value falls back to cost
+const RUNNER_MAX_HOLD_SLOTS = 9000; // runner: give up after this many slots held
 const STOP_LOSS_BPS = 2500; // sell at -25% under cost
-const MAX_HOLD_SLOTS = 60; // give up after this many slots held
+const MAX_HOLD_SLOTS = 60; // not yet a runner: give up after this many slots held
 const BPS = 10_000n;
 const FEE_BPS = 125n; // protocol 95 bps + creator 30 bps on every curve trade
 
@@ -85,6 +90,8 @@ interface Coin {
 interface Held {
   openedSlot: number;
   txPaid: bigint;
+  armed: boolean; // reached +ARM_BPS over cost at least once
+  peak: bigint; // highest exit value seen since armed
 }
 
 const coins = new Map<Pubkey, Coin>();
@@ -170,7 +177,7 @@ await runBot({
       if (fill.status === 'filled') {
         const entry = held.get(fill.mint);
         if (fill.side === 'buy' && entry === undefined) {
-          held.set(fill.mint, { openedSlot: fill.slot, txPaid: BigInt(fill.tx_fee_lamports) });
+          held.set(fill.mint, { openedSlot: fill.slot, txPaid: BigInt(fill.tx_fee_lamports), armed: false, peak: 0n });
         } else if (entry !== undefined) {
           entry.txPaid += BigInt(fill.tx_fee_lamports);
         }
@@ -194,14 +201,14 @@ await runBot({
       marks.set(mark.mint, { vq: BigInt(mark.virtual_quote_reserves), vt: BigInt(mark.virtual_token_reserves) });
     }
 
-    // 1. Exits first: take profit, stop loss, creator sell, or time out.
+    // 1. Exits first: stop loss / time out before arming, runner trail / floor after, creator sell always.
     for (const [mint, pos] of state.positions) {
       if (orders.length >= cap) break;
       if (selling.has(mint)) continue;
       const coin = coins.get(mint);
       let entry = held.get(mint);
       if (entry === undefined) {
-        entry = { openedSlot: slot, txPaid: tx };
+        entry = { openedSlot: slot, txPaid: tx, armed: false, peak: 0n };
         held.set(mint, entry);
       }
       let reserves = marks.get(mint);
@@ -212,20 +219,24 @@ await runBot({
       }
       const value = sellValue(pos.token_amount, reserves.vq, reserves.vt) - tx;
       const basis = pos.cost_lamports + entry.txPaid;
+      const heldFor = slot - entry.openedSlot;
       let exit = false;
-      let tight = false;
-      if (basis > 0n) {
-        if (value * BPS >= basis * (BPS + BigInt(TAKE_PROFIT_BPS))) {
-          exit = true;
-          tight = true;
-        } else if (value * BPS <= basis * (BPS - BigInt(STOP_LOSS_BPS))) {
-          exit = true;
-        }
+      if (basis > 0n && !entry.armed && value * BPS >= basis * (BPS + BigInt(ARM_BPS))) {
+        entry.armed = true;
+        entry.peak = value;
       }
-      if (!exit && slot - entry.openedSlot >= MAX_HOLD_SLOTS) exit = true;
+      if (entry.armed) {
+        if (value > entry.peak) entry.peak = value;
+        if (value * BPS <= entry.peak * (BPS - BigInt(TRAIL_BPS))) exit = true;
+        else if (value * BPS <= basis * (BPS + BigInt(FLOOR_BPS))) exit = true;
+        else if (heldFor >= RUNNER_MAX_HOLD_SLOTS) exit = true;
+      } else {
+        if (basis > 0n && value * BPS <= basis * (BPS - BigInt(STOP_LOSS_BPS))) exit = true;
+        else if (heldFor >= MAX_HOLD_SLOTS) exit = true;
+      }
       if (!exit && coin !== undefined && coin.devSold) exit = true;
       if (!exit) continue;
-      orders.push({ side: 'sell', mint, token_amount: pos.token_amount, max_slippage_bps: tight ? TP_SLIPPAGE_BPS : EXIT_SLIPPAGE_BPS });
+      orders.push({ side: 'sell', mint, token_amount: pos.token_amount, max_slippage_bps: EXIT_SLIPPAGE_BPS });
       selling.add(mint);
       if (coin !== undefined) coin.done = true;
     }
