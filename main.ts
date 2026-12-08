@@ -8,19 +8,21 @@
 // flowing in behind the launch, and get out on fixed, wide exits:
 //
 //   * A coin is watched from its CreateEvent. It may be bought once, and only
-//     while it is at most 10 slots old.
+//     while it is at most 30 slots old.
 //   * The rug filter: the creator must not have sold, the creator's own buys
 //     in the create slot must total at most 2.5 SOL, and at most 3 distinct
 //     other wallets may have bought before entry (a launch swarmed by many
 //     wallets is a dump waiting to happen).
 //   * The flow filter: at least 2 trades and at least 2 distinct buyers so
-//     far, net buying of at least 2 SOL over the last 10 slots, and at least
-//     2 distinct buyers in that window. A launch nobody is still buying is
-//     skipped.
+//     far, net buying of at least 0.5 SOL over the last 10 slots, and at
+//     least 2 distinct buyers in that window. A launch nobody is still
+//     buying is skipped.
 //   * Size: 0.05 SOL per coin, capped by the harness's 1%-of-real-reserve
-//     limit, and only when the curve already holds at least 3 SOL of real
-//     reserve, so the cap lets a meaningful order through and the fixed
-//     105k-lamport transaction fee stays a small share of the stake.
+//     limit, and only when the curve already holds at least 1 SOL of real
+//     reserve, so the cap lets a meaningful order through. The looser
+//     entry bar is deliberate: the final window is 6 hours against the
+//     dev window's 24, so the bot must trade roughly four times as many
+//     coins per hour to stay safely above the 20-coin minimum bar there.
 //   * Buys go out with tight 300 bps slippage: when the price jumps against
 //     us in the two-slot latency the order is refused instead of filled at
 //     the top, which the sweeps showed is worth more than the fills it costs.
@@ -39,17 +41,17 @@
 import { LAMPORTS_PER_SOL, runBot, type Batch, type BotState, type OrderInput, type Pubkey } from './vendor/makefun-bot.ts';
 
 // ---- tunables (chosen from offline sweeps on the dev window) ----
-const MAX_AGE_SLOTS = 10; // oldest age, in slots since create, for a first buy
+const MAX_AGE_SLOTS = 30; // oldest age, in slots since create, for a first buy
 const STAKE_LAMPORTS = 50_000_000n; // 0.05 SOL per coin
 const MIN_BUY_LAMPORTS = 5_000_000n; // 0.005 SOL: smaller is not worth the tx fee
-const MIN_REAL_SOL_LAMPORTS = 3_000_000_000n; // 3 SOL of real reserve before entry
+const MIN_REAL_SOL_LAMPORTS = 1_000_000_000n; // 1 SOL of real reserve before entry
 const MAX_REAL_SOL_LAMPORTS = 85_000_000_000n; // 85 SOL: past that the curve completes
 const MAX_DEV_BUY_LAMPORTS = 2_500_000_000n; // 2.5 SOL: creator's own buys in the create slot
 const MIN_TRADES = 2; // trades seen before entry
 const MIN_BUYERS = 2; // distinct non-creator buyers before entry
 const MAX_BUYERS = 3; // distinct non-creator buyers before entry, at most
 const FLOW_WINDOW_SLOTS = 10; // recent-flow window, in slots
-const MIN_FLOW_LAMPORTS = 2_000_000_000n; // 2 SOL net buying over the flow window
+const MIN_FLOW_LAMPORTS = 500_000_000n; // 0.5 SOL net buying over the flow window
 const MIN_RECENT_BUYERS = 2; // distinct buyers in the flow window
 const BUY_SLIPPAGE_BPS = 300; // tight: refuse a buy whose fill price jumped
 const TP_SLIPPAGE_BPS = 300; // tight: only take profit if the price held
